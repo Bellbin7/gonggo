@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sys
 from urllib.parse import urljoin
 
@@ -9,7 +10,7 @@ from bs4 import BeautifulSoup
 # 게시판별 설정. include: 제목에 이 글자가 하나라도 있어야 알립니다.
 BOARDS = {
     "주택임대": {
-        "url": "https://www.i-sh.co.kr/app/lay2/program/S48T1581C563/www/brd/m_247/list.do",
+        "url": "https://www.i-sh.co.kr/app/lay2/program/S48T1581C563/www/brd/m_247/list.do?multi_itm_seq=2",
         "include": ["모집"],
     },
     "주택분양": {
@@ -38,6 +39,7 @@ def fetch_board(name, url):
         if not num.isdigit():
             continue
         title = tds[1].get_text(" ", strip=True)
+        title = re.sub(r"^NEW\s*", "", title)  # 새 글 표시 제거
         date = tds[3].get_text(strip=True)
         a = tds[1].find("a")
         href = a.get("href", "") if a else ""
@@ -45,7 +47,7 @@ def fetch_board(name, url):
             link = urljoin(url, href)
         else:
             link = url  # 상세 주소를 못 구하면 목록 페이지로 연결
-        items.append({"id": f"{name}:{num}", "title": title, "date": date, "link": link, "board": name})
+        items.append({"id": f"{name}:{date}:{title}", "title": title, "date": date, "link": link})
     if not items:
         raise RuntimeError(f"{name}: 목록을 읽지 못했습니다. 응답 앞부분: {r.text[:300]}")
     return items
@@ -83,6 +85,12 @@ def main():
             send_telegram(f"SH {name} 게시판 알림 설정 완료. 기존 글 {len(items)}건은 알리지 않고 기록만 해 두었습니다.")
         else:
             new = [i for i in items if i["id"] not in seen]
+            # 첫 페이지 전체가 새 글이면 그 사이 밀려난 글이 있을 수 있습니다.
+            if len(new) == len(items):
+                send_telegram(
+                    f"⚠️ SH {name}: 한 번에 새 글이 {len(items)}건 이상 올라와 일부를 놓쳤을 수 있습니다. "
+                    f"목록을 직접 확인해 주세요.\n{cfg['url']}"
+                )
             for i in reversed(new):
                 if wanted(i["title"], cfg["include"]):
                     send_telegram(f"[SH {name}]\n{i['title']}\n등록일 {i['date']}\n{i['link']}")
